@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly whole-laptop backup (after the user pc-backup at 02:30)
+
+[Timer]
+OnCalendar=*-*-* 03:00
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

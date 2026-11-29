@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up the whole laptop (/) to the homelab with Kopia
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/moosa/Projects/my_linux_utils/pc-backup/pc-backup-system.sh
+Nice=10
+IOSchedulingClass=idle

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Nightly PC backup: refresh package lists and game saves, then snapshot ~ with Kopia.
+# Nightly PC backup, part 1: refresh package lists and game saves. Part 2, the Kopia snapshot of /, is pc-backup-system.sh.
 # Run by pc-backup.timer. Exclusions live in ~/.kopiaignore. See ../RESTORE.md.
 #
 # 2026-10-21: the Kopia repository on the homelab was created on 29 Sept and never received a
@@ -33,16 +33,6 @@ if [ -n "$COPY_TO" ]; then
         || echo "warning: could not copy package lists to $COPY_TO" >&2
 fi
 
-"$KOPIA" repository status >/dev/null 2>&1 \
-    || { echo "Kopia is not connected to its repository: see RESTORE.md 1.6" >&2; exit 1; }
-"$KOPIA" snapshot create ~
-
-# Prove it: the newest snapshot of ~ must be from this run.
-newest=$("$KOPIA" snapshot list ~ --json 2>/dev/null | python3 -c '
-import json, sys, datetime
-s = json.load(sys.stdin)
-print(max(x["startTime"] for x in s) if s else "")')
-[ -n "$newest" ] || { echo "Kopia made no snapshot of ~" >&2; exit 1; }
-age=$(( $(date +%s) - $(date -d "$newest" +%s) ))
-[ "$age" -lt 3600 ] || { echo "Newest Kopia snapshot is $((age / 3600)) h old, not from this run" >&2; exit 1; }
-echo "Kopia snapshot of ~ taken at $newest"
+# The Kopia snapshot itself now covers the whole laptop (/), not only ~ (Moosa, 2026-11-29): it runs as root from
+# pc-backup-system.timer at 03:00, after this script has refreshed the lists above. See pc-backup-system.sh.
+echo "lists refreshed; the whole-laptop Kopia snapshot runs at 03:00 (pc-backup-system.timer)"
