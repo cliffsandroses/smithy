@@ -6,7 +6,7 @@
 #   reel <url or shortcode> [out dir]       → <dir>/<code>.mp4, <dir>/<code>.txt
 set -euo pipefail
 code=$(printf '%s' "${1:?reel url or shortcode}" | sed -E 's#.*/(reel|p)/([^/?]+).*#\2#'); out=${2:-$HOME/reels-dl/$code}; mkdir -p "$out"
-Y=~/.local/share/whisper-venv/bin/yt-dlp; IL=~/.local/share/whisper-venv/bin/instaloader
+Y=~/.local/share/whisper-venv/bin/yt-dlp; [ -x "$Y" ] || Y=$(command -v yt-dlp || echo ~/.local/bin/yt-dlp); IL=~/.local/share/whisper-venv/bin/instaloader
 curl -s -m15 -A "Mozilla/5.0" "https://www.instagram.com/reel/$code/embed/captioned/" | python3 -c '
 import sys,re,html; s=sys.stdin.read(); m=re.search(r"class=\"Caption\".*?</a>(.*?)<div class=\"CaptionComments", s, re.S)
 print(html.unescape(re.sub(r"<[^>]+>","",m.group(1))).strip() if m else "")' > "$out/$code.txt" || true

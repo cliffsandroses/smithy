@@ -3,7 +3,8 @@
 group them, flag any NSFW content and tell me where it is with the link."
 Input: a list of reel/post links, one per line, or Instagram's export file saved_posts.json (Accounts Center → Your
 information → Download → Saved, JSON). Never logs in: `reel` fetches each one without an account, slowly.
-For each: ~/reels-library/<code>/<code>.mp4 + caption, the transcript (homelab FreeLLMAPI /v1/audio/transcriptions),
+For each: ~/reels-library/<code>/<code>.mp4 + caption, the transcript (homelab FreeLLMAPI /v1/audio/transcriptions,
+or faster-whisper on this machine when the key or the homelab is missing: WHISPER_MODEL, default the cached "tiny"),
 then a free model gives a topic group, a one-line summary and an NSFW verdict. Writes index.md (by group, NSFW first, each
 with its link) and index.json. Re-running skips what's done.
     reel-library links.txt            reel-library saved_posts.json            reel-library --index-only"""
@@ -11,9 +12,17 @@ import json, os, re, subprocess, sys, time, urllib.request
 from pathlib import Path
 LIB = Path.home() / "reels-library"; LIB.mkdir(exist_ok=True)
 STT = os.environ.get("CLIPPER_STT_URL", "http://192.168.10.20:3001/v1/audio/transcriptions")
+WPY = Path.home() / ".local/share/whisper-venv/bin/python"
+# ffmpeg decodes: faster-whisper 1.2.1's own reader breaks on the installed PyAV. Offline: never downloads a model.
+LOCAL = """import os, subprocess, sys, numpy as np
+from faster_whisper import WhisperModel
+raw = subprocess.run(["ffmpeg", "-v", "error", "-i", sys.argv[1], "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True, check=True).stdout
+m = WhisperModel(os.environ.get("WHISPER_MODEL", "tiny"), device="cpu", compute_type="int8", cpu_threads=2)
+print(" ".join(s.text.strip() for s in m.transcribe(np.frombuffer(raw, np.float32), beam_size=5)[0]))"""
 
 def key():
-    m = re.search(r"^FREELLMAPI_API_KEY=[\"']?([^\"'\n]+)", (Path.home() / ".openclaw/.env").read_text(), re.M)
+    env = Path.home() / ".openclaw/.env"
+    m = re.search(r"^FREELLMAPI_API_KEY=[\"']?([^\"'\n]+)", env.read_text(), re.M) if env.exists() else None
     return m.group(1) if m else ""
 
 def links(src):
@@ -22,12 +31,23 @@ def links(src):
         t = "\n".join(re.findall(r'"href":\s*"([^"]+)"', t))
     return list(dict.fromkeys(re.findall(r"https?://(?:www\.)?instagram\.com/(?:reel|p|reels)/[A-Za-z0-9_-]+", t)))
 
+def local(wav):
+    r = subprocess.run([str(WPY), "-c", LOCAL, str(wav)], capture_output=True, text=True, timeout=1800, env={**os.environ, "HF_HUB_OFFLINE": "1"})
+    if r.returncode: raise RuntimeError("local Whisper: " + r.stderr.strip()[-200:])
+    return r.stdout.strip()
+
 def transcribe(mp4):
     wav = mp4.with_suffix(".mp3")
     if not wav.exists(): subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(mp4), "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", str(wav)], check=True)
+    k = key()
+    if not k: print("no FreeLLMAPI key: local Whisper", flush=True); return local(wav)
+    try: return cloud(wav, k)
+    except Exception as e: print("FreeLLMAPI failed, local Whisper:", e, flush=True); return local(wav)
+
+def cloud(wav, k):
     b = "----reellib"; body = (f"--{b}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3\r\n--{b}\r\n"
         f"Content-Disposition: form-data; name=\"file\"; filename=\"a.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\n").encode() + wav.read_bytes() + f"\r\n--{b}--\r\n".encode()
-    r = urllib.request.Request(STT, body, {"Authorization": "Bearer " + key(), "Content-Type": "multipart/form-data; boundary=" + b})
+    r = urllib.request.Request(STT, body, {"Authorization": "Bearer " + k, "Content-Type": "multipart/form-data; boundary=" + b})
     return json.load(urllib.request.urlopen(r, timeout=300)).get("text", "").strip()
 
 def judge(caption, text):
@@ -39,6 +59,7 @@ def judge(caption, text):
     for _ in range(2):                                              # free models can be slow: try twice, then leave it Unsorted
         try: out = subprocess.run([str(Path.home() / ".local/bin/freellm"), p], capture_output=True, text=True, timeout=120).stdout; break
         except subprocess.TimeoutExpired: time.sleep(5)
+        except OSError as e: print("no topic sorting:", e, flush=True); break
     m = re.search(r"\{.*\}", out, re.S)
     try: return json.loads(m.group(0))
     except Exception: return {"group": "Unsorted", "summary": "", "nsfw": False, "why": ""}
